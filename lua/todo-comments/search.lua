@@ -16,8 +16,14 @@ local function keywords_filter(opts_keywords)
   end, all_keywords)
 end
 
+--- Processes raw ripgrep output lines into structured todo items with task and context metrics
+---@param lines string[]
+---@return table[]
 function M.process(lines)
   local results = {}
+  local ok_tasks, Tasks = pcall(require, "todo-comments.tasks")
+  local search_badges = Config.options.search and Config.options.search.badges ~= false
+
   for _, line in pairs(lines) do
     local file, row, col, text = line:match("^(.+):(%d+):(%d+):(.*)$")
     if file then
@@ -30,11 +36,66 @@ function M.process(lines)
 
       local start, finish, kw = Highlight.match(text)
 
-      if start then
+      if start and not (Config.options.highlight.comments_only and Util.is_inside_string(text:sub(1, start - 1))) then
         kw = Config.keywords[kw] or kw
         item.tag = kw
         item.text = vim.trim(text:sub(start))
         item.message = vim.trim(text:sub(finish + 1))
+
+        local tasks_opts = Config.options.tasks
+        local stats = { total = 0, done = 0, doing = 0, lines = 0 }
+        if ok_tasks and Tasks and Tasks.get_block_stats then
+          local s_ok, s_res = pcall(Tasks.get_block_stats, file, item.lnum, start, kw)
+          if s_ok and s_res then
+            stats = s_res
+          end
+        end
+
+        local total_tasks = stats.total
+        local done_tasks = stats.done
+        local doing_tasks = stats.doing
+        item.tasks = { total = total_tasks, done = done_tasks, doing = doing_tasks }
+        item.context_lines = stats.lines
+
+        if search_badges then
+          local badges = {}
+
+          -- Task progress badge
+          if
+            kw == "TODO"
+            and total_tasks > 0
+            and tasks_opts
+            and tasks_opts.enabled
+            and tasks_opts.progress
+            and tasks_opts.progress.enabled ~= false
+          then
+            local p_opts = tasks_opts.progress
+            local parts = {}
+            if p_opts.show_count ~= false then
+              table.insert(parts, string.format(p_opts.count_format or "%d/%d", done_tasks, total_tasks))
+            end
+            if p_opts.show_percent == true then
+              local pct = math.floor((done_tasks / total_tasks) * 100)
+              table.insert(parts, string.format(p_opts.percent_format or "(%d%%)", pct))
+            end
+            if #parts > 0 then
+              table.insert(badges, "[" .. table.concat(parts, " ") .. "]")
+            end
+          end
+
+          -- Multiline context lines badge
+          local hl_opts = Config.options.highlight
+          if stats.lines > 0 and hl_opts and hl_opts.context and hl_opts.context.enabled ~= false then
+            table.insert(badges, string.format("[+%d lines]", stats.lines))
+          end
+
+          if #badges > 0 then
+            local badge_str = table.concat(badges, " ")
+            item.text = item.text .. "  " .. badge_str
+            item.message = item.message .. "  " .. badge_str
+          end
+        end
+
         table.insert(results, item)
       end
     end
@@ -42,6 +103,9 @@ function M.process(lines)
   return results
 end
 
+--- Asynchronously searches for todo comments using ripgrep
+---@param cb fun(results: table[])
+---@param opts? {cwd?: string, keywords?: string, disable_not_found_warnings?: boolean}
 function M.search(cb, opts)
   opts = opts or {}
   opts.cwd = opts.cwd or "."
@@ -96,14 +160,21 @@ local function parse_opts(opts)
   }
 end
 
+--- Populates the quickfix list with project todo comments
+---@param opts? string|table
 function M.setqflist(opts)
   M.setlist(opts)
 end
 
+--- Populates the location list with project todo comments
+---@param opts? string|table
 function M.setloclist(opts)
   M.setlist(opts, true)
 end
 
+--- Populates and opens quickfix or location list
+---@param opts? string|table
+---@param use_loclist? boolean
 function M.setlist(opts, use_loclist)
   opts = parse_opts(opts) or {}
   opts.open = (opts.open ~= nil and { opts.open } or { true })[1]
