@@ -8,7 +8,6 @@ local Config = require("todo-comments.config")
 local M = {}
 M.enabled = false
 M.bufs = {} ---@type table<number, boolean>
-M.wins = {} ---@type table<number, boolean>
 
 -- PERF: fully optimised
 -- FIX: ddddddasdasdasdasdasda
@@ -381,17 +380,13 @@ function M.attach(win, force)
     M.bufs[buf] = true
   end
 
-  if not M.wins[win] then
-    M.wins[win] = true
-    M.update()
-  end
+  M.update()
 end
 
 function M.stop()
   M.enabled = false
   pcall(vim.api.nvim_clear_autocmds, { group = "Todo" })
   pcall(vim.api.nvim_del_augroup_by_name, "Todo")
-  M.wins = {}
 
   ---@diagnostic disable-next-line: missing-parameter
   vim.fn.sign_unplace("todo-signs")
