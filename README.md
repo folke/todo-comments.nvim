@@ -10,12 +10,13 @@
 - **highlight** your todo comments in different styles
 - optionally only highlights todos in comments using **TreeSitter**
 - configurable **signs**
-- **markdown task lists** inside `TODO` comments (`[ ]`, `[/]`, `[x]`) with live progress ratio (` 1/3 (33%)`) and full support for inline comments after code
+- **markdown task lists** inside `TODO` comments (`[ ]`, `[-]`, `[x]`) with live progress ratio (` 1/3 (33%)`) and full support for inline comments after code
 - **multiline context line indicators** (`+3 lines`) and simple **folding** (`:TodoToggleFold`)
 - interactive **checkbox toggling** (`:TodoToggle`)
 - open todos in a **quickfix** list
 - open todos in [Trouble](https://github.com/folke/trouble.nvim)
-- search todos with [Telescope](https://github.com/nvim-telescope/telescope.nvim) & [FzfLua](https://github.com/ibhagwan/fzf-lua) with progress & context badges
+- search todos with [Telescope](https://github.com/nvim-telescope/telescope.nvim) & [FzfLua](https://github.com/ibhagwan/fzf-lua)
+- see progress and context in Telescope, Quickfix, location lists and Trouble
 
 ## ⚡️ Requirements
 
@@ -47,7 +48,43 @@ Install the plugin with your preferred package manager:
 
 ## ⚙️ Configuration
 
-Todo comes with the following defaults:
+Calling `require("todo-comments").setup()` enables checkboxes, task signs, progress,
+multiline context, folding commands and search badges. Folds stay open until you
+close them. Key mappings are optional.
+
+### Turning features off
+
+Keep only the settings you want to disable. For example, use
+`require("todo-comments").setup({ tasks = { enabled = false } })` to turn off
+checkboxes, task signs, progress and `:TodoToggle` while keeping context and folding.
+
+To disable all of these additions and keep keyword highlighting and search, use
+
+```lua
+require("todo-comments").setup({
+  tasks = { enabled = false },
+  highlight = {
+    context = { enabled = false },
+    folding = { enabled = false },
+  },
+  search = { badges = false },
+})
+```
+
+| Setting | Effect |
+| --- | --- |
+| `tasks.signs = false` | Use the normal keyword sign on the header and omit subtask signs. |
+| `tasks.progress.enabled = false` | Keep checkboxes and hide progress in buffers and search. |
+| `highlight.context.enabled = false` | Hide context line counts in buffers and search. |
+| `highlight.context.show_lines = false` | Hide the line count in buffers only. |
+| `highlight.folding.enabled = false` | Hide arrows and disable `:TodoToggleFold`. |
+| `search.badges = false` | Skip progress and context calculations for search results. |
+
+Run `:checkhealth todo-comments` to inspect dependencies and settings.
+The Lua functions `require("todo-comments").disable()` and `.enable()` suspend
+and resume buffer highlighting. They leave the editing and search commands available.
+
+### Default settings
 
 ```lua
 {
@@ -78,7 +115,7 @@ Todo comes with the following defaults:
   -- * keyword: highlights of the keyword
   -- * after: highlights after the keyword (todo text)
   highlight = {
-    multiline = true, -- enable multine todo comments
+    multiline = true, -- enable multiline todo comments
     multiline_pattern = "^.", -- lua pattern to match the next multiline from the start of the matched keyword
     multiline_context = 10, -- extra lines that will be re-evaluated when changing a line
     context = {
@@ -98,6 +135,7 @@ Todo comes with the following defaults:
     comments_only = true, -- uses treesitter to match keywords in comments only
     max_line_len = 400, -- ignore lines longer than this
     exclude = {}, -- list of file types to exclude highlighting
+    throttle = 200, -- redraw delay in milliseconds
   },
   -- list of named colors where we try to extract the guifg from the
   -- list of highlight groups or use the hex color if hl not found as a fallback
@@ -128,8 +166,8 @@ Todo comes with the following defaults:
     enabled = true, -- enable markdown checkbox detection in TODO blocks
     signs = true, -- show checkbox icons in the sign column
     checkboxes = {
-      todo = { icon = "󰄱 ", color = "info", pattern = "%[%s+%]" }, -- [ ]
-      doing = { icon = "󰡖 ", color = "warning", pattern = "%[%/%]" }, -- [/]
+      todo = { icon = "󰄱 ", color = "info", pattern = "%[ %]" }, -- [ ]
+      doing = { icon = "󰡖 ", color = "warning", pattern = "%[%-%]" }, -- [-]
       done = { icon = "󰄵 ", color = "hint", pattern = "%[[xX]%]" }, -- [x] or [X]
     },
     progress = {
@@ -146,7 +184,7 @@ Todo comes with the following defaults:
 
 ### Interactive Commands & Mappings
 
-You can toggle checkbox task states (`[ ]` ➔ `[/]` ➔ `[x]` ➔ `[ ]`) on standalone or inline comments, and fold/unfold multiline comments with:
+You can toggle checkbox task states (`[ ]` ➔ `[-]` ➔ `[x]` ➔ `[ ]`) on standalone or inline comments, and fold/unfold multiline comments with:
 
 ```lua
 -- Toggle checkbox status under cursor
@@ -187,7 +225,7 @@ end, { desc = "Next error/warning todo comment" })
 
 Todos are highlighted in all regular files.
 
-Each of the commands below accept the following arguments:
+The search commands `:TodoQuickFix`, `:TodoLocList` and `:TodoTelescope` accept these arguments.
 
 - `cwd` - Specify the directory to search for comments, like:
 
@@ -203,13 +241,31 @@ Each of the commands below accept the following arguments:
 
 ### 🔄 `:TodoToggle`
 
-Toggle the checkbox status of a task (`[ ]` ➔ `[/]` ➔ `[x]` ➔ `[ ]`) on standalone comments or inline comments after code. If the line is inside a `TODO` comment without a checkbox, it cleanly inserts `[ ]`.
+Use `:TodoToggle` on a `TODO` header or a following comment line to insert `[ ]` or cycle
+`[ ]` → `[-]` → `[x]` → `[ ]`. Only completed tasks (`[x]` or `[X]`) count toward progress.
+Replace the old slash marker with `[-]` manually to include those tasks in the count.
+
+```lua
+local token = issue() -- TODO: Validate tokens
+-- - [x] Check signature
+-- - [-] Verify expiry
+-- - [ ] Handle revocation
+```
+
+The example shows `1/3 (33%)`. Each continuation must start with a compatible
+comment marker. A blank line, executable code or a new keyword ends the block.
+The command checks for a comment even when `comments_only = false`. Without
+Tree-sitter or Vim syntax, it uses the buffer's `commentstring` as a fallback.
+`highlight.multiline_context` controls redraws and does not limit the task count.
 
 ![Todo Toggle](assets/todo_toggle_inline.gif)
 
 ### 📁 `:TodoToggleFold`
 
 Toggle folding for multiline context lines under the current comment block, dynamically rotating between open (`▼`) and closed (`▶ (+N lines)`).
+
+The command requires `foldmethod=manual` and `foldenable`. It respects existing folds and
+`foldminlines`. To fold a single context line, use `:setlocal foldminlines=0`.
 
 ![Todo Toggle and Fold](assets/todo_toggle_and_fold.gif)
 
@@ -235,12 +291,16 @@ Use Trouble's filtering: `Trouble todo filter = {tag = {TODO,FIX,FIXME}}`
 
 ### 🔭 `:TodoTelescope`
 
-Search through all project todos with Telescope
+Search project todos with Telescope. Set `search.badges = false` to skip statistics and
+the extra file reads. Each search takes a snapshot of matching files, preferring loaded
+buffers. Ripgrep finds headers on disk, so save new or moved headers before searching.
+Search uses quote and comment marker heuristics. Multiline strings and unusual
+comment syntax can give different results from the buffer.
 
 ![Todo Telescope](assets/todo_telescope_info.gif)
 
 > [!Note]
-> The same can be done with `:TodoFzfLua`
+> `:TodoFzfLua` searches the same keywords. Task and context badges are currently unavailable in FzfLua and Snacks.
 
 <!-- markdownlint-disable-file MD033 -->
 <!-- markdownlint-configure-file { "MD013": { "line_length": 120 } } -->
