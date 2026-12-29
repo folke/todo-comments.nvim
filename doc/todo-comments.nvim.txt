@@ -188,6 +188,10 @@ TASK LISTS                                                     *todo-tasks*
     The header may follow code. Subsequent lines must be comments. A new
     keyword, blank line or code ends the block. Only [x] and [X] count as
     completed. Replace old slash markers manually to count them again.
+    In Markdown files, use the same command anywhere on a list item such
+    as `- [ ] Check expiry` to cycle an existing checkbox without a TODO
+    header. Tree-sitter or Vim syntax must recognize the list marker.
+    Only TODO blocks show progress.
     Set tasks.enabled = false to disable task handling. Disable task signs
     or progress with tasks.signs = false or tasks.progress.enabled = false.
 

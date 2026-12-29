@@ -254,9 +254,14 @@ local token = issue() -- TODO: Validate tokens
 
 The example shows `1/3 (33%)`. Each continuation must start with a compatible
 comment marker. A blank line, executable code or a new keyword ends the block.
-The command checks for a comment even when `comments_only = false`. Without
+For `TODO` blocks, the command checks for a comment even when `comments_only = false`. Without
 Tree-sitter or Vim syntax, it uses the buffer's `commentstring` as a fallback.
 `highlight.multiline_context` controls redraws and does not limit the task count.
+
+In Markdown files, place the cursor anywhere on a list item such as `- [ ] Check expiry`
+and run `:TodoToggle` to cycle its checkbox without a `TODO` header. Tree-sitter or
+Vim syntax must recognize the list marker. Plain list items stay unchanged.
+Progress counts still apply only to `TODO` blocks.
 
 ![Todo Toggle](assets/todo_toggle_inline.gif)
 

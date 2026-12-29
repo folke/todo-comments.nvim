@@ -12,97 +12,47 @@ local buf = vim.api.nvim_create_buf(true, false)
 vim.bo[buf].filetype = "lua"
 vim.api.nvim_set_current_buf(buf)
 
--- Insert sample lines
-vim.api.nvim_buf_set_lines(buf, 0, -1, false, {
-  "-- TODO: Sample task block",
-  "-- [ ] Step 1",
-  "-- [-] Step 2",
-  "-- [x] Step 3",
-})
-
 local Tasks = require("todo-comments.tasks")
+vim.cmd("runtime plugin/todo.vim")
 
-print("\n--- TEST 1: Toggle from [ ] to [-] ---")
-vim.api.nvim_win_set_cursor(0, { 2, 3 }) -- Line 2
-Tasks.toggle()
-local line2 = vim.api.nvim_buf_get_lines(buf, 1, 2, false)[1]
-print("Result:", line2)
-assert(line2:find("%[%-%]"), "Error: Expected [-]")
+local function set_case(lines, row, col)
+  vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
+  vim.api.nvim_win_set_cursor(0, { row or #lines, col or 0 })
+  vim.cmd("redraw") -- Invalidate Vim syntax from the previous case.
+end
 
-print("\n--- TEST 2: Toggle from [-] to [x] ---")
-Tasks.toggle()
-line2 = vim.api.nvim_buf_get_lines(buf, 1, 2, false)[1]
-print("Result:", line2)
-assert(line2:find("%[x%]"), "Error: Expected [x]")
+local function check_cycle(lines, row, col)
+  set_case(lines, row, col)
+  local original = lines[row]
+  for _, state in ipairs({ "[-]", "[x]", "[ ]" }) do
+    vim.cmd("TodoToggle")
+    lines[row] = original:gsub("%[ %]", state, 1)
+    assert(vim.deep_equal(vim.api.nvim_buf_get_lines(buf, 0, -1, false), lines), "Expected " .. lines[row])
+  end
+end
 
-print("\n--- TEST 3: Toggle from [x] to [ ] ---")
-Tasks.toggle()
-line2 = vim.api.nvim_buf_get_lines(buf, 1, 2, false)[1]
-print("Result:", line2)
-assert(line2:find("%[%s+%]"), "Error: Expected [ ]")
+local function check_toggle(lines, expected)
+  set_case(lines)
+  vim.cmd("TodoToggle")
+  local actual = vim.api.nvim_get_current_line()
+  assert(actual == (expected or lines[#lines]), "Unexpected result for " .. lines[#lines] .. " -> " .. actual)
+end
 
-print("\n--- TEST 4: Comment Block Detection for Folding ---")
+check_cycle({ "-- TODO: Sample task block", "-- [ ] Step 1", "-- [-] Step 2", "-- [x] Step 3" }, 2, 3)
 local block = Tasks.get_block_at(buf, 0)
-print("Detected block:", vim.inspect(block))
-assert(block and block.header_lnum == 0 and block.end_lnum == 3, "Error in block detection")
+assert(block and block.header_lnum == 0 and block.end_lnum == 3, "Expected a four-line TODO block")
 
-print("\n--- TEST 5: Toggle inline comment task [ ] -> [-] -> [x] -> [ ] ---")
-vim.api.nvim_buf_set_lines(buf, 0, -1, false, {
-  "local a = 1 -- TODO: [ ] inline task",
-})
-vim.api.nvim_win_set_cursor(0, { 1, 0 })
-Tasks.toggle()
-local l_inline = vim.api.nvim_buf_get_lines(buf, 0, 1, false)[1]
-print("Result:", l_inline)
-assert(l_inline == "local a = 1 -- TODO: [-] inline task", "Expected [-], got: " .. tostring(l_inline))
-Tasks.toggle()
-l_inline = vim.api.nvim_buf_get_lines(buf, 0, 1, false)[1]
-print("Result:", l_inline)
-assert(l_inline == "local a = 1 -- TODO: [x] inline task", "Expected [x], got: " .. tostring(l_inline))
-Tasks.toggle()
-l_inline = vim.api.nvim_buf_get_lines(buf, 0, 1, false)[1]
-print("Result:", l_inline)
-assert(l_inline == "local a = 1 -- TODO: [ ] inline task", "Expected [ ], got: " .. tostring(l_inline))
-
-print("\n--- TEST 6: Toggle header without checkbox (single space insertion) ---")
-vim.api.nvim_buf_set_lines(buf, 0, -1, false, {
-  "-- TODO: foo",
-})
-vim.api.nvim_win_set_cursor(0, { 1, 0 })
-Tasks.toggle()
-local l_hdr = vim.api.nvim_buf_get_lines(buf, 0, 1, false)[1]
-print("Result:", l_hdr)
-assert(l_hdr == "-- TODO: [ ] foo", "Expected '-- TODO: [ ] foo' without double space, got: " .. tostring(l_hdr))
-
-vim.api.nvim_buf_set_lines(buf, 0, -1, false, {
-  "-- TODO:foo",
-})
-vim.api.nvim_win_set_cursor(0, { 1, 0 })
-Tasks.toggle()
-local l_hdr2 = vim.api.nvim_buf_get_lines(buf, 0, 1, false)[1]
-print("Result:", l_hdr2)
-assert(l_hdr2 == "-- TODO: [ ] foo", "Expected '-- TODO: [ ] foo', got: " .. tostring(l_hdr2))
-
-print("\n--- TEST 7: Block detection with inline header and shorter continuation lines ---")
-vim.api.nvim_buf_set_lines(buf, 0, -1, false, {
+check_cycle({ "local a = 1 -- TODO: [ ] inline task" }, 1, 0)
+set_case({
   "local a = 1 -- TODO: Inline header with long prefix",
   "-- [ ] subtask 1",
   "-- [x] subtask 2",
 })
 local inline_block = Tasks.get_block_at(buf, 0)
-print("Detected inline block:", vim.inspect(inline_block))
-assert(
-  inline_block and inline_block.header_lnum == 0 and inline_block.end_lnum == 2,
-  "Expected inline block to span lines 0 to 2, got: " .. vim.inspect(inline_block)
-)
+assert(inline_block and inline_block.header_lnum == 0 and inline_block.end_lnum == 2, "Expected both continuations")
 
-local function check_toggle(lines, expected)
-  vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
-  vim.api.nvim_win_set_cursor(0, { #lines, 0 })
-  Tasks.toggle()
-  assert(vim.api.nvim_get_current_line() == (expected or lines[#lines]), vim.inspect(vim.api.nvim_get_current_line()))
-end
-
+check_toggle({ "-- TODO: foo" }, "-- TODO: [ ] foo")
+check_toggle({ "-- TODO:foo" }, "-- TODO: [ ] foo")
 check_toggle({ 'print("TODO: [ ] revisar")' })
 check_toggle({ 'print("TODO: revisar")' })
 check_toggle({ "-- TODO: revisar", 'local x = "--"' })
@@ -132,5 +82,19 @@ check_toggle({ 'local x = "TODO: [ ]" -- TODO: [-] task' }, 'local x = "TODO: [ 
 vim.bo[buf].readonly = true
 check_toggle({ "-- TODO: [ ] locked" })
 vim.bo[buf].readonly = false
+check_toggle({ "- [ ] outside Markdown" })
 
-print("✨ ALL STEP 3 TASK TESTS PASSED SUCCESSFULLY ✨\n")
+vim.bo[buf].filetype = "markdown"
+check_cycle({ "### B. Tablero", "- [ ] Verificar `onlyToday=true`" }, 2, 0)
+check_cycle({ "+ [ ] Revisar información" }, 1, 12)
+check_toggle({ "- [ ] tarea <!-- TODO: [ ] nota -->" }, "- [-] tarea <!-- TODO: [ ] nota -->")
+check_toggle({ "- grupo", "  * [X] tarea" }, "  * [ ] tarea")
+check_toggle({ "1. [ ] tarea" }, "1. [-] tarea")
+check_toggle({ "- lista sin casilla" })
+check_toggle({ "- [/] tarea" })
+check_toggle({ "- [x](url)" })
+check_toggle({ "Ejemplo - [ ] tarea" })
+check_toggle({ "<!--", "- [ ] comentario -->" })
+check_toggle({ "```markdown", "- [ ] ejemplo" })
+
+print("Task cycles, block boundaries and safe editing passed")

@@ -81,10 +81,8 @@ local function comment_header(line, start, buf, row)
     and not Util.is_inside_string(prefix:sub(pos + #marker))
 end
 
--- Returns the first byte of the task, after optional Markdown list punctuation.
-local function content_start(line, from)
-  local pos = line:match("^%s*()", from)
-  return line:match("^[%-%*+]%s+()", pos) or line:match("^%d+%.%s+()", pos) or pos
+local function list_content(line, pos)
+  return line:match("^[%-%*+]%s+()", pos) or line:match("^%d+%.%s+()", pos)
 end
 
 local function checkbox(line, pos)
@@ -152,7 +150,8 @@ function M.block(buf, row, lines, editing)
   while line do
     local entry = { line = line, start = col, finish = finish }
     if kw == "TODO" and Config.options.tasks.enabled then
-      entry.pos = content_start(line, from)
+      local pos = line:match("^%s*()", from)
+      entry.pos = list_content(line, pos) or pos
       entry.state, entry.last = checkbox(line, entry.pos)
       if entry.state then
         block.total = block.total + 1
@@ -226,6 +225,32 @@ end
 
 local next_state = { todo = "[-]", doing = "[x]", done = "[ ]" }
 
+local function markdown_task(buf, row)
+  local line = buffer_line(buf, row)
+  local first = line:match("^%s*()")
+  local pos = list_content(line, first)
+  if not pos then
+    return
+  end
+  local state, last = checkbox(line, pos)
+  if not state or line:find("^%S", last + 1) then
+    return
+  end
+
+  -- Check the list marker because Markdown parsers treat [-] as ordinary text.
+  local ok, parser = pcall(vim.treesitter.get_parser, buf, "markdown")
+  if ok and parser then
+    local tree = parser:parse()[1]
+    local marker = tree and tree:root():named_descendant_for_range(row, first - 1, row, first)
+    if not marker or not marker:type():match("^list_marker_") then
+      return
+    end
+  elseif not vim.fn.synIDattr(vim.fn.synID(row + 1, first, 1), "name"):match("ListMarker$") then
+    return
+  end
+  return { pos = pos, state = state, last = last }
+end
+
 function M.toggle()
   if not Config.options.tasks.enabled then
     return Util.warn("Task checkboxes are disabled")
@@ -235,11 +260,15 @@ function M.toggle()
     return
   end
   local row = vim.api.nvim_win_get_cursor(0)[1] - 1
-  local block = M.get_block_at(buf, row, true)
-  if not block or block.kw ~= "TODO" then
-    return
+  local block
+  local entry = vim.bo[buf].filetype == "markdown" and markdown_task(buf, row)
+  if not entry then
+    block = M.get_block_at(buf, row, true)
+    if not block or block.kw ~= "TODO" then
+      return
+    end
+    entry = block.entries[row]
   end
-  local entry = block.entries[row]
   local pos = entry.pos
   local replacement = next_state[entry.state]
   if not replacement then
@@ -251,7 +280,9 @@ function M.toggle()
     replacement = (space and " " or "") .. "[ ]" .. (pos <= #entry.line and " " or "")
   end
   vim.api.nvim_buf_set_text(buf, row, pos - 1, row, entry.last or pos - 1, { replacement })
-  refresh(buf, block)
+  if block then
+    refresh(buf, block)
+  end
 end
 
 function M.toggle_fold()
