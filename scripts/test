@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+if ! command -v rg >/dev/null; then
+  if [[ ${GITHUB_ACTIONS:-} == true ]]; then
+    sudo apt-get install -y ripgrep
+  else
+    echo "Install ripgrep (rg) to run the Telescope tests." >&2
+    exit 1
+  fi
+fi
+
+# Folke's shared workflow caches .tests using the hash of this script.
+install_plugin() {
+  local repo=$1 revision=$2
+  local dir="$NVIM_TEST_PLUGINS/${repo##*/}"
+  if [[ -d "$dir/.git" ]] && [[ $(git -C "$dir" rev-parse HEAD) == "$revision" ]]; then
+    return
+  fi
+  git init -q "$dir"
+  git -C "$dir" fetch -q --depth=1 "https://github.com/$repo.git" "$revision"
+  git -C "$dir" checkout -q --detach "$revision"
+}
+
+# Set NVIM_TEST_PLUGINS to use existing checkouts without downloading anything.
+if [[ -z ${NVIM_TEST_PLUGINS:-} ]]; then
+  export NVIM_TEST_PLUGINS="$PWD/.tests/plugins"
+  install_plugin nvim-lua/plenary.nvim 74b06c6c75e4eeb3108ec01852001636d85a932b
+  install_plugin nvim-telescope/telescope.nvim 1e1bab730218eaf97fce743be3f56e51075928ac
+fi
+
+for suite in tests/test_*.lua; do
+  echo "Running $suite"
+  nvim -i NONE -l "$suite"
+done

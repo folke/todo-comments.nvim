@@ -56,4 +56,27 @@ function M.error(msg)
   vim.notify(msg, vim.log.levels.ERROR, { title = "TodoComments" })
 end
 
+--- Checks whether the end of str is inside an unclosed string or code span literal (double, single quote, or backtick)
+---@param str string
+---@return boolean
+function M.is_inside_string(str)
+  if not str or str == "" then
+    return false
+  end
+  local quote
+  local i = 1
+  while i <= #str do
+    local c = str:sub(i, i)
+    if c == "\\" then
+      i = i + 1
+    elseif c == quote then
+      quote = nil
+    elseif not quote and (c == '"' or c == "'" or c == "`") then
+      quote = c
+    end
+    i = i + 1
+  end
+  return quote ~= nil
+end
+
 return M
