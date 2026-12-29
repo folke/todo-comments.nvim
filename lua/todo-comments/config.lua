@@ -40,7 +40,7 @@ local defaults = {
   -- * keyword: highlights of the keyword
   -- * after: highlights after the keyword (todo text)
   highlight = {
-    multiline = true, -- enable multine todo comments
+    multiline = true, -- enable multiline todo comments
     multiline_pattern = "^.", -- lua pattern to match the next multiline from the start of the matched keyword
     multiline_context = 10, -- extra lines that will be re-evaluated when changing a line
     context = {
@@ -57,8 +57,8 @@ local defaults = {
     keyword = "wide", -- "fg", "bg", "wide" or empty. (wide is the same as bg, but will also highlight surrounding characters)
     after = "fg", -- "fg" or "bg" or empty
     -- pattern can be a string, or a table of regexes that will be checked
-    pattern = [[.*<(KEYWORDS)\s*:]], -- pattern or table of patterns, used for highlightng (vim regex)
-    -- pattern = { [[.*<(KEYWORDS)\s*:]], [[.*\@(KEYWORDS)\s*]] }, -- pattern used for highlightng (vim regex)
+    pattern = [[.*<(KEYWORDS)\s*:]], -- pattern or table of patterns, used for highlighting (vim regex)
+    -- pattern = { [[.*<(KEYWORDS)\s*:]], [[.*\@(KEYWORDS)\s*]] }, -- pattern used for highlighting (vim regex)
     comments_only = true, -- uses treesitter to match keywords in comments only
     max_line_len = 400, -- ignore lines longer than this
     exclude = {}, -- list of file types to exclude highlighting
@@ -94,7 +94,7 @@ local defaults = {
     signs = true, -- show checkbox icons in the sign column
     checkboxes = {
       todo = { icon = "󰄱 ", color = "info", pattern = "%[ %]" }, -- [ ]
-      doing = { icon = "󰡖 ", color = "warning", pattern = "%[%/%]" }, -- [/]
+      doing = { icon = "󰡖 ", color = "warning", pattern = "%[%-%]" }, -- [-]
       done = { icon = "󰄵 ", color = "hint", pattern = "%[[xX]%]" }, -- [x] or [X]
     },
     progress = {
@@ -107,8 +107,6 @@ local defaults = {
     },
   },
 }
-
-M._options = nil
 
 function M.setup(options)
   if vim.fn.has("nvim-0.8.0") == 0 then
@@ -127,11 +125,12 @@ end
 function M._setup()
   M.options = vim.tbl_deep_extend("force", {}, defaults, M.options or {}, M._options or {})
 
-  -- -- keywords should always be fully overriden
+  -- Explicit replacement skips the default keywords.
   if M._options and M._options.keywords and M._options.merge_keywords == false then
     M.options.keywords = M._options.keywords
   end
 
+  M.keywords = {}
   for kw, opts in pairs(M.options.keywords) do
     M.keywords[kw] = kw
     for _, alt in pairs(opts.alt or {}) do
@@ -167,6 +166,10 @@ function M._setup()
   M.loaded = true
 end
 
+function M.checkbox_group(state)
+  return "TodoCheckbox" .. state:sub(1, 1):upper() .. state:sub(2)
+end
+
 function M.signs()
   for kw, opts in pairs(M.options.keywords) do
     vim.fn.sign_define("todo-sign-" .. kw, {
@@ -177,10 +180,9 @@ function M.signs()
 
   if M.options.tasks and M.options.tasks.enabled and M.options.tasks.signs then
     for state, opts in pairs(M.options.tasks.checkboxes) do
-      local name = state:sub(1, 1):upper() .. state:sub(2)
       vim.fn.sign_define("todo-sign-task-" .. state, {
         text = opts.icon,
-        texthl = "TodoCheckbox" .. name,
+        texthl = M.checkbox_group(state),
       })
     end
   end
@@ -243,9 +245,8 @@ function M.colors()
   -- Highlight groups for markdown checkboxes
   if M.options.tasks and M.options.tasks.enabled then
     for state, opts in pairs(M.options.tasks.checkboxes) do
-      local name = state:sub(1, 1):upper() .. state:sub(2)
       local hex = resolve_hex(opts.color) or "#7C3AED"
-      vim.cmd("hi def TodoCheckbox" .. name .. " guibg=NONE guifg=" .. hex .. " gui=BOLD")
+      vim.cmd("hi def " .. M.checkbox_group(state) .. " guibg=NONE guifg=" .. hex .. " gui=BOLD")
     end
   end
 

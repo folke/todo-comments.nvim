@@ -9,6 +9,13 @@ todo.setup()
 
 local Search = require("todo-comments.search")
 
+local python = vim.fn.tempname() .. ".py"
+local c = vim.fn.tempname() .. ".c"
+local py_line = "b = 1 # TODO: [-] python inline task"
+local c_line = "int c = 2; // TODO: [x] c inline task"
+vim.fn.writefile({ py_line }, python)
+vim.fn.writefile({ c_line }, c)
+
 local fake_rg_lines = {
   "tests/sample.lua:5:4:-- FIX: Fix memory leak in websocket connection handler",
   "tests/sample.lua:6:4:-- HACK: Temporary workaround for upstream dependency regression",
@@ -23,12 +30,21 @@ local fake_rg_lines = {
   "tests/sample.lua:57:6:  -- TODO: Single line todo without any continuation comments",
   "tests/sample.lua:61:6:  -- TODO: TypeScript refactor",
   "tests/sample.lua:74:16:local a = 1 -- TODO: [ ] lua inline task",
-  "tests/sample.lua:75:16:local b = 1 -- TODO: [/] python inline task",
-  "tests/sample.lua:76:16:local c = 2 -- TODO: [x] c inline task",
+  python .. ":1:9:" .. py_line,
+  c .. ":1:15:" .. c_line,
   "tests/sample.lua:80:4:-- TODO: Plain header without checkbox",
 }
 
 local results = Search.process(fake_rg_lines)
+local quoted = Search.process({
+  [=[test.lua:1:8:print("TODO: [ ] example")]=],
+  [=[test.lua:2:8:print('TODO: [ ] example')]=],
+  [=[test.js:3:8:print(`TODO: [ ] example`)]=],
+  [=[test.lua:4:12:print("a\" TODO: [ ] example")]=],
+})
+assert(#quoted == 0, "quoted examples must be ignored")
+vim.fn.delete(python)
+vim.fn.delete(c)
 
 print("\n==================== SEARCH RESULTS & SUBTASK BADGES ====================")
 for _, item in ipairs(results) do
@@ -94,4 +110,38 @@ assert(todo_c_inline.text:find("%[1/1 %(100%%%)]"), "C inline task must render [
 local todo_plain_header = results[16]
 assert(todo_plain_header.tasks.total == 0, "Plain header without checkbox must have 0 tasks")
 assert(not todo_plain_header.text:find("%[0/"), "Plain header must not render task badge")
+
+local path = vim.fn.tempname() .. ".lua"
+local lines = { "-- TODO: large" }
+for i = 1, 50 do
+  lines[#lines + 1] = i <= 40 and "-- [x] done" or "-- [-] doing"
+end
+lines[#lines + 1] = "-- [/] unsupported"
+lines[#lines + 1] = "-- TODO: [ ] next"
+vim.fn.writefile(lines, path)
+local hits = { path .. ":1:4:" .. lines[1], path .. ":53:4:" .. lines[53] }
+local readfile = vim.fn.readfile
+local reads = 0
+vim.fn.readfile = function(...)
+  reads = reads + 1
+  return readfile(...)
+end
+local items = Search.process(hits)
+assert(items[1].text:find("[40/50 (80%)]", 1, true), items[1].text)
+assert(items[1].tasks.doing == 10 and items[1].context_lines == 51)
+assert(items[2].tasks.total == 1 and reads == 1, "expected a single file read")
+local buf = vim.fn.bufadd(path)
+vim.fn.bufload(buf)
+vim.api.nvim_buf_set_lines(buf, 1, 2, false, { "-- [-] unsaved" })
+assert(Search.process(hits)[1].tasks.done == 39 and reads == 1, "expected unsaved task state")
+vim.api.nvim_buf_delete(buf, { force = true })
+local config = require("todo-comments.config").options
+config.highlight.multiline = false
+assert(Search.process(hits)[1].tasks.total == 0)
+config.search.badges = false
+reads = 0
+assert(Search.process(hits)[1].text == "TODO: large" and reads == 0)
+vim.fn.readfile = readfile
+vim.fn.delete(path)
+
 print("✨ ALL SEARCH & TASK BADGE TESTS PASSED SUCCESSFULLY ✨\n")

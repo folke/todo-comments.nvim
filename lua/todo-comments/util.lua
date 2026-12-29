@@ -63,24 +63,20 @@ function M.is_inside_string(str)
   if not str or str == "" then
     return false
   end
-  local in_double = false
-  local in_single = false
-  local in_backtick = false
+  local quote
   local i = 1
   while i <= #str do
     local c = str:sub(i, i)
     if c == "\\" then
-      i = i + 1 -- skip escaped char
-    elseif c == '"' and not in_single and not in_backtick then
-      in_double = not in_double
-    elseif c == "'" and not in_double and not in_backtick then
-      in_single = not in_single
-    elseif c == "`" and not in_double and not in_single then
-      in_backtick = not in_backtick
+      i = i + 1
+    elseif c == quote then
+      quote = nil
+    elseif not quote and (c == '"' or c == "'" or c == "`") then
+      quote = c
     end
     i = i + 1
   end
-  return in_double or in_single or in_backtick
+  return quote ~= nil
 end
 
 return M

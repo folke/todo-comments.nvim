@@ -12,10 +12,6 @@ local info = health.info or health.report_info
 function M.check()
   start("todo-comments.nvim")
 
-  if not Config.loaded then
-    pcall(Config._setup)
-  end
-
   -- 1. Neovim Version Check
   if vim.fn.has("nvim-0.8.0") == 1 then
     ok("Neovim >= 0.8.0")
@@ -28,13 +24,10 @@ function M.check()
   if vim.fn.executable(rg_cmd) == 1 then
     ok(string.format("Search command '%s' is installed and executable in $PATH", rg_cmd))
   else
-    warn(
-      string.format("Search command '%s' was not found in $PATH.", rg_cmd),
-      {
-        "Install ripgrep: https://github.com/BurntSushi/ripgrep",
-        "Or disable search commands / configure a different search tool in 'search.command'.",
-      }
-    )
+    warn(string.format("Search command '%s' was not found in $PATH.", rg_cmd), {
+      "Install ripgrep: https://github.com/BurntSushi/ripgrep",
+      "Or disable search commands / configure a different search tool in 'search.command'.",
+    })
   end
 
   -- 3. Required / Optional Plugins
@@ -49,7 +42,9 @@ function M.check()
   if telescope_ok then
     ok("telescope.nvim is installed (Telescope picker integration active)")
   else
-    info("telescope.nvim is not installed (optional). Install 'nvim-telescope/telescope.nvim' for interactive search pickers.")
+    info(
+      "telescope.nvim is not installed (optional). Install 'nvim-telescope/telescope.nvim' for interactive search pickers."
+    )
   end
 
   local trouble_ok = pcall(require, "trouble")
@@ -68,22 +63,31 @@ function M.check()
 
   local ts_ok = pcall(require, "nvim-treesitter")
   if ts_ok then
-    ok("nvim-treesitter is installed (tree-sitter comment parsing active)")
+    ok("nvim-treesitter is installed")
   else
     info("nvim-treesitter is not installed (optional). Fallback to standard comment matching.")
   end
 
   -- 4. Feature Configuration Status
+  if not Config.loaded then
+    info("Call require('todo-comments').setup() to enable the plugin and check its settings.")
+    return
+  end
   local tasks_enabled = Config.options.tasks and Config.options.tasks.enabled
   if tasks_enabled then
-    ok("Task checkboxes and progress tracking: ENABLED (TODO checklists: [ ], [/], [x])")
+    ok("Task checkboxes enabled ([ ], [-], [x])")
+    if not Config.options.tasks.progress.enabled then
+      info("Task progress is disabled")
+    end
   else
     info("Task checkboxes and progress tracking: DISABLED ('tasks = { enabled = false }')")
   end
 
-  local folding_enabled = Config.options.highlight and Config.options.highlight.folding and Config.options.highlight.folding.enabled
+  local folding_enabled = Config.options.highlight
+    and Config.options.highlight.folding
+    and Config.options.highlight.folding.enabled
   if folding_enabled then
-    ok("Multiline comment folding: ENABLED (:TodoToggleFold)")
+    ok("TodoToggleFold is enabled for windows with manual folding and foldenable")
   else
     info("Multiline comment folding: DISABLED ('highlight.folding = { enabled = false }')")
   end

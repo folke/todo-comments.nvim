@@ -1,10 +1,11 @@
 local Config = require("todo-comments.config")
 local Highlight = require("todo-comments.highlight")
+local Tasks = require("todo-comments.tasks")
 local Util = require("todo-comments.util")
 
 local M = {}
 
-local function keywords_filter(opts_keywords)
+function M.keywords_filter(opts_keywords)
   assert(not opts_keywords or type(opts_keywords) == "string", "'keywords' must be a comma separated string or nil")
   local all_keywords = vim.tbl_keys(Config.keywords)
   if not opts_keywords then
@@ -16,86 +17,70 @@ local function keywords_filter(opts_keywords)
   end, all_keywords)
 end
 
---- Processes raw ripgrep output lines into structured todo items with task and context metrics
----@param lines string[]
----@return table[]
+-- Each invocation owns its snapshots. Telescope can redraw entries without reading files again.
+function M.reader()
+  local files = {}
+  local opts = Config.options
+  return function(file, row, text)
+    local start, finish, kw = Tasks.match(text)
+    if not start or (opts.highlight.comments_only and Util.is_inside_string(text:sub(1, start - 1))) then
+      return
+    end
+    local item = {
+      tag = Config.keywords[kw] or kw,
+      label = text:sub(start, finish),
+      text = vim.trim(text:sub(start)),
+      message = vim.trim(text:sub(finish + 1)),
+      tasks = { total = 0, done = 0, doing = 0 },
+      context_lines = 0,
+    }
+    if not opts.search.badges then
+      return item
+    end
+    local progress = item.tag == "TODO" and opts.tasks.enabled and opts.tasks.progress.enabled
+    local context = opts.highlight.multiline and opts.highlight.context.enabled
+    if not progress and not context then
+      return item
+    end
+    if not files[file] then
+      local buf = vim.fn.bufnr(file)
+      if buf ~= -1 and vim.api.nvim_buf_is_loaded(buf) then
+        files[file] = vim.api.nvim_buf_get_lines(buf, 0, -1, false)
+      else
+        local ok, lines = pcall(vim.fn.readfile, file)
+        files[file] = ok and lines or {}
+      end
+    end
+    local block = Tasks.block(nil, row - 1, files[file])
+    if block and block.kw == item.tag then
+      item.tasks = { total = block.total, done = block.done, doing = block.doing }
+      item.context_lines = block.lines
+      local ratio = Tasks.progress(block)
+      if ratio then
+        item.progress = "[" .. ratio .. "]"
+      end
+      if context and block.lines > 0 then
+        item.context = ("[+%d lines]"):format(block.lines)
+      end
+    end
+    return item
+  end
+end
+
 function M.process(lines)
   local results = {}
-  local ok_tasks, Tasks = pcall(require, "todo-comments.tasks")
-  local search_badges = Config.options.search and Config.options.search.badges ~= false
-
-  for _, line in pairs(lines) do
-    local file, row, col, text = line:match("^(.+):(%d+):(%d+):(.*)$")
+  local read = M.reader()
+  for _, line in ipairs(lines) do
+    local file, row, col, text = line:match("^(.-):(%d+):(%d+):(.*)$")
     if file then
-      local item = {
-        filename = file,
-        lnum = tonumber(row),
-        col = tonumber(col),
-        line = text,
-      }
-
-      local start, finish, kw = Highlight.match(text)
-
-      if start and not (Config.options.highlight.comments_only and Util.is_inside_string(text:sub(1, start - 1))) then
-        kw = Config.keywords[kw] or kw
-        item.tag = kw
-        item.text = vim.trim(text:sub(start))
-        item.message = vim.trim(text:sub(finish + 1))
-
-        local tasks_opts = Config.options.tasks
-        local stats = { total = 0, done = 0, doing = 0, lines = 0 }
-        if ok_tasks and Tasks and Tasks.get_block_stats then
-          local s_ok, s_res = pcall(Tasks.get_block_stats, file, item.lnum, start, kw)
-          if s_ok and s_res then
-            stats = s_res
-          end
+      local item = read(file, tonumber(row), text)
+      if item then
+        item.filename, item.lnum, item.col, item.line = file, tonumber(row), tonumber(col), text
+        local badges = vim.trim((item.progress or "") .. " " .. (item.context or ""))
+        if badges ~= "" then
+          item.text = item.text .. "  " .. badges
+          item.message = item.message .. "  " .. badges
         end
-
-        local total_tasks = stats.total
-        local done_tasks = stats.done
-        local doing_tasks = stats.doing
-        item.tasks = { total = total_tasks, done = done_tasks, doing = doing_tasks }
-        item.context_lines = stats.lines
-
-        if search_badges then
-          local badges = {}
-
-          -- Task progress badge
-          if
-            kw == "TODO"
-            and total_tasks > 0
-            and tasks_opts
-            and tasks_opts.enabled
-            and tasks_opts.progress
-            and tasks_opts.progress.enabled ~= false
-          then
-            local p_opts = tasks_opts.progress
-            local parts = {}
-            if p_opts.show_count ~= false then
-              table.insert(parts, string.format(p_opts.count_format or "%d/%d", done_tasks, total_tasks))
-            end
-            if p_opts.show_percent == true then
-              local pct = math.floor((done_tasks / total_tasks) * 100)
-              table.insert(parts, string.format(p_opts.percent_format or "(%d%%)", pct))
-            end
-            if #parts > 0 then
-              table.insert(badges, "[" .. table.concat(parts, " ") .. "]")
-            end
-          end
-
-          -- Multiline context lines badge
-          local hl_opts = Config.options.highlight
-          if stats.lines > 0 and hl_opts and hl_opts.context and hl_opts.context.enabled ~= false then
-            table.insert(badges, string.format("[+%d lines]", stats.lines))
-          end
-
-          if #badges > 0 then
-            local badge_str = table.concat(badges, " ")
-            item.text = item.text .. "  " .. badge_str
-            item.message = item.message .. "  " .. badge_str
-          end
-        end
-
         table.insert(results, item)
       end
     end
@@ -131,7 +116,7 @@ function M.search(cb, opts)
 
   local args = {}
   vim.list_extend(args, Config.options.search.args)
-  vim.list_extend(args, { Config.search_regex(keywords_filter(opts.keywords)), opts.cwd })
+  vim.list_extend(args, { Config.search_regex(M.keywords_filter(opts.keywords)), opts.cwd })
 
   Job:new({
     command = command,
@@ -177,21 +162,16 @@ end
 ---@param use_loclist? boolean
 function M.setlist(opts, use_loclist)
   opts = parse_opts(opts) or {}
-  opts.open = (opts.open ~= nil and { opts.open } or { true })[1]
   M.search(function(results)
     if use_loclist then
       vim.fn.setloclist(0, {}, " ", { title = "Todo", id = "$", items = results })
     else
       vim.fn.setqflist({}, " ", { title = "Todo", id = "$", items = results })
     end
-    if opts.open then
-      if use_loclist then
-        vim.cmd([[lopen]])
-      else
-        vim.cmd([[copen]])
-      end
+    if opts.open ~= false then
+      vim.cmd(use_loclist and "lopen" or "copen")
     end
-    local win = vim.fn.getqflist({ winid = true })
+    local win = use_loclist and vim.fn.getloclist(0, { winid = true }) or vim.fn.getqflist({ winid = true })
     if win.winid ~= 0 then
       Highlight.attach(win.winid, true)
     end

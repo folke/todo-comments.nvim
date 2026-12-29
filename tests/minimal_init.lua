@@ -25,16 +25,7 @@ pcall(function()
   require("telescope").load_extension("todo-comments")
 end)
 
--- Load and setup todo-comments
-local todo = require("todo-comments")
-todo.setup({
-  signs = true,
-  highlight = {
-    multiline = true,
-    multiline_pattern = "^.",
-    multiline_context = 10,
-  },
-})
+require("todo-comments").setup()
 
 -- Convenient test keymaps
 vim.g.mapleader = " "

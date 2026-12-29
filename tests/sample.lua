@@ -19,7 +19,7 @@
 -- TODO: Implement two-factor authentication (2FA)
 -- [x] 1. Generate TOTP secret key and render QR code
 -- [x] 2. Create validation middleware for 6-digit tokens
--- [/] 3. Build backup recovery codes endpoint (in progress)
+-- [-] 3. Build backup recovery codes endpoint (in progress)
 -- [ ] 4. Account recovery and email reset flow
 
 -- 4. 100% Completed TODO Block (3 of 3 done)
@@ -31,7 +31,7 @@
 -- 5. Subtasks with Indentation and Markdown List Format (- [ ])
 -- TODO: Migrate UI components to Tailwind v4
 --   - [x] Configure new theme tokens and colors
---   - [/] Migrate Button and Dropdown components
+--   - [-] Migrate Button and Dropdown components
 --   - [ ] Migrate Modal and Dialog components
 --   - [ ] Update Storybook and visual regression tests
 
@@ -42,7 +42,7 @@
 local function process_payment(user_id, amount)
   -- TODO: Payment processing and validation pipeline
   -- [x] Validate available user balance
-  -- [/] Dispatch signed payload to payment gateway
+  -- [-] Dispatch signed payload to payment gateway
   -- [ ] Issue electronic invoice
   -- [ ] Notify user via webhook and email
 
@@ -72,8 +72,8 @@ end
 
 -- 11. Inline comment tasks after code
 local a = 1 -- TODO: [ ] lua inline task
-local b = 1 -- TODO: [/] python inline task
-local c = 2 -- TODO: [x] c inline task
+local b = 1 -- TODO: [-] in-progress inline task
+local c = 2 -- TODO: [x] completed inline task
 local d = 2 -- TODO: inline task
 
 -- 12. Single-line TODO header without checkbox

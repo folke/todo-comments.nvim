@@ -97,4 +97,20 @@ assert(
   "Line 80 must have keyword sign todo-sign-TODO, found: " .. tostring(placed_signs[80])
 )
 
+local opts = require("todo-comments.config").options
+local highlight = require("todo-comments.highlight")
+local lines = { "-- TODO: long" }
+for i = 1, 50 do
+  lines[#lines + 1] = i <= 40 and "-- [x] done" or "-- [-] doing"
+end
+vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
+opts.signs = false
+highlight.highlight(buf, 45, 45)
+local first = vim.api.nvim_buf_get_extmarks(buf, ns, { 0, 0 }, { 0, -1 }, { details = true })
+assert(vim.inspect(first):find("40/50 (80%)", 1, true), vim.inspect(first))
+assert(#vim.fn.sign_getplaced(buf, { group = "todo-signs" })[1].signs == 0)
+opts.highlight.multiline = false
+highlight.highlight(buf, 0, 50)
+assert(not vim.inspect(vim.api.nvim_buf_get_extmarks(buf, ns, 0, -1, { details = true })):find("TodoProgressRatio"))
+
 print("✨ ALL STEP 2 HIGHLIGHT TESTS PASSED SUCCESSFULLY ✨\n")

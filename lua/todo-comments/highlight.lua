@@ -1,105 +1,25 @@
--- FIX: dddddd
--- TODO: foobar
--- dddddd
 local Config = require("todo-comments.config")
-
----@module 'uv'
+local Tasks = require("todo-comments.tasks")
 
 local M = {}
 M.enabled = false
 M.bufs = {} ---@type table<number, boolean>
-M.wins = {} ---@type table<number, boolean>
 
--- PERF: fully optimised
--- FIX: ddddddasdasdasdasdasda
--- PERF: dddd
--- ddddd
--- dddddd
--- ddddddd
--- FIXME: dddddd
--- FIX: ddd
--- HACK: hmmm, this looks a bit funky
--- TODO: What else?
--- NOTE: adding a note
---
--- FIX: this needs fixing
--- WARNING: ???
--- FIX: ddddd
---       continuation
--- @TODO foobar
--- @hack foobar
-
----@type table<number, {valid: table<number, boolean>}>
+---@type table<number, {valid: table<number, boolean>, split_blocks?: table}>
 M.state = {}
 ---@type uv.uv_timer_t?
-M.timer = assert(vim.uv.new_timer())
+M.timer = assert((vim.uv or vim.loop).new_timer())
 
----@return number? start, number? finish, string? kw
-function M.match(str, patterns)
-  local max_line_len = Config.options.highlight.max_line_len
+M.match = Tasks.match
+M.is_comment = Tasks.is_comment
 
-  if max_line_len and #str > max_line_len then
+local function add_highlight(buf, row, group, from, to)
+  if not group or to <= from then
     return
   end
-
-  patterns = patterns or Config.hl_regex
-  if not type(patterns) == "table" then
-    patterns = { patterns }
-  end
-
-  for _, pattern in pairs(patterns) do
-    local m = vim.fn.matchlist(str, [[\v\C]] .. pattern)
-    if #m > 1 and m[2] then
-      local match = m[2]
-      local kw = m[3] ~= "" and m[3] or m[2]
-      local start = m[1]:match(".*()" .. match .. "%s*:$") or str:find(match, 1, true)
-      return start, start + #match, kw
-    end
-  end
-end
-
--- This method returns nil if this buf doesn't have a treesitter parser
---- @return boolean? true or false otherwise
-function M.is_comment(buf, row, col)
-  if vim.treesitter.highlighter.active[buf] then
-    local captures = vim.treesitter.get_captures_at_pos(buf, row, col)
-    for _, c in ipairs(captures) do
-      if c.capture == "comment" then
-        return true
-      end
-    end
-  else
-    local win = vim.fn.bufwinid(buf)
-    return win ~= -1
-      and vim.api.nvim_win_call(win, function()
-        for _, i1 in ipairs(vim.fn.synstack(row + 1, col)) do
-          local i2 = vim.fn.synIDtrans(i1)
-          local n1 = vim.fn.synIDattr(i1, "name")
-          local n2 = vim.fn.synIDattr(i2, "name")
-          if n1 == "Comment" or n2 == "Comment" then
-            return true
-          end
-        end
-      end)
-  end
-end
-
----@param buf number
----@param ns number
----@param hl string
----@param line number
----@param from number
----@param to number
-local function add_highlight(buf, ns, hl, line, from, to)
-  if from < 0 then
-    from = 0
-  end
-  if to and to < from then
-    return
-  end
-  pcall(vim.api.nvim_buf_set_extmark, buf, ns, line, from, {
+  pcall(vim.api.nvim_buf_set_extmark, buf, Config.ns, row, from, {
     end_col = to,
-    hl_group = hl,
+    hl_group = group,
     priority = 500,
   })
 end
@@ -113,7 +33,10 @@ end
 
 ---@param buf number
 function M.invalidate(buf, first, last)
-  local state = M.get_state(buf)
+  local state = M.state[buf]
+  if not state then
+    return
+  end
   if first == 0 and last == -1 then
     state.valid = {}
   else
@@ -138,6 +61,10 @@ function M._update()
       local line_count = vim.api.nvim_buf_line_count(buf)
       local todo = {} ---@type table<number, boolean>
       local wins = vim.fn.win_findbuf(buf)
+      if (#wins > 1) ~= (state.split_blocks ~= nil) then
+        state.split_blocks = #wins > 1 and {} or nil
+        state.valid = {}
+      end
       for _, win in pairs(wins) do
         local first = math.max(0, vim.fn.line("w0", win) - 1)
         local last = math.min(vim.fn.line("w$", win) - 1, line_count - 1)
@@ -177,275 +104,134 @@ function M._update()
   end
 end
 
--- highlights the range for the given buf
----@return integer? first
----@return integer? last
-function M.highlight(buf, first, last, _event)
-  if not vim.api.nvim_buf_is_valid(buf) then
+local function decorate_block(buf, block, win)
+  if M.is_quickfix(buf) then
     return
   end
-
-  local line_count = vim.api.nvim_buf_line_count(buf)
-  first = math.max(0, first)
-  last = math.min(line_count - 1, last)
-
-  -- Expand first and last to full block boundaries so no multiline block is sliced
-  local ok_tasks, Tasks = pcall(require, "todo-comments.tasks")
-  if ok_tasks and Tasks and Tasks.get_block_at then
-    if first > 0 then
-      local start_block = Tasks.get_block_at(buf, first)
-      if start_block then
-        first = start_block.header_lnum
-      end
+  local hl = Config.options.highlight
+  local chunks = {}
+  local folded = false
+  if block.lines > 0 then
+    local target = win or vim.fn.bufwinid(buf)
+    folded = target ~= -1
+      and vim.api.nvim_win_call(target, function()
+        return vim.fn.foldclosed(block.header_lnum + 2) ~= -1
+      end)
+    if hl.folding.enabled then
+      local icon = folded and hl.folding.closed_icon or hl.folding.open_icon
+      table.insert(chunks, { icon, "TodoFg" .. block.kw })
     end
-    local end_block = Tasks.get_block_at(buf, last)
-    if end_block then
-      last = math.max(last, end_block.end_lnum)
+  end
+  local progress = Tasks.progress(block)
+  if progress then
+    table.insert(chunks, { " " .. Config.options.tasks.progress.icon .. progress, "TodoProgressRatio" })
+  end
+  local show = hl.context.show_lines
+  if block.lines > 0 and hl.context.enabled and (show == true or (show == "folded" and folded)) then
+    table.insert(chunks, { hl.context.lines_format:format(block.lines), "TodoContextInfo" })
+  end
+  if #chunks > 0 then
+    vim.api.nvim_buf_set_extmark(buf, Config.ns, block.header_lnum, 0, {
+      ephemeral = win ~= nil,
+      virt_text = chunks,
+      virt_text_pos = "eol",
+      priority = 500,
+      right_gravity = false,
+    })
+  end
+end
+
+local function highlight_line(buf, lnum, block)
+  local kw = block.kw
+  local opts = Config.options.keywords[kw]
+  local entry = block.entries[lnum]
+  local line = entry.line
+  local start, finish = entry.start - 1, entry.finish - 1
+  local is_multiline = lnum ~= block.header_lnum
+  local groups = { fg = "TodoFg" .. kw, bg = "TodoBg" .. kw }
+
+  local hl = Config.options.highlight
+
+  if not is_multiline then
+    add_highlight(buf, lnum, groups[hl.before], 0, start)
+    local style = hl.keyword
+    if style == "wide" or style == "wide_bg" or style == "wide_fg" then
+      local group = style == "wide_fg" and groups.fg or groups.bg
+      add_highlight(buf, lnum, group, math.max(start - 1, 0), math.min(finish + 1, #line))
+    else
+      add_highlight(buf, lnum, groups[style], start, finish)
+    end
+  end
+  add_highlight(buf, lnum, groups[hl.after], finish, #line)
+
+  local show_sign = opts.signs
+  if show_sign == nil then
+    show_sign = Config.options.signs
+  end
+  local sign = not is_multiline and kw
+  if entry.state then
+    add_highlight(buf, lnum, Config.checkbox_group(entry.state), entry.pos - 1, entry.last)
+    if Config.options.tasks.signs then
+      sign = "task-" .. entry.state
+    end
+  end
+  if show_sign and sign then
+    vim.fn.sign_place(0, "todo-signs", "todo-sign-" .. sign, buf, {
+      lnum = lnum + 1,
+      priority = Config.options.sign_priority,
+    })
+  end
+end
+
+function M.highlight(buf, first, last)
+  if not M.enabled or not vim.api.nvim_buf_is_loaded(buf) then
+    return
+  end
+  first = math.max(0, first)
+  last = math.min(vim.api.nvim_buf_line_count(buf) - 1, last)
+  if first > last then
+    return
+  end
+  local block = Tasks.get_block_at(buf, first)
+  first = block and block.header_lnum or first
+  local blocks = {}
+  local row = first
+  while row <= last do
+    if block then
+      table.insert(blocks, block)
+      last = math.max(last, block.end_lnum)
+      row = block.end_lnum + 1
+    else
+      row = row + 1
+    end
+    if row <= last then
+      block = Tasks.block(buf, row)
     end
   end
 
   vim.api.nvim_buf_clear_namespace(buf, Config.ns, first, last + 1)
-
-  -- clear signs
   for _, sign in pairs(vim.fn.sign_getplaced(buf, { group = "todo-signs" })[1].signs) do
     if sign.lnum - 1 >= first and sign.lnum - 1 <= last then
       vim.fn.sign_unplace("todo-signs", { buffer = buf, id = sign.id })
     end
   end
-
-  local lines = vim.api.nvim_buf_get_lines(buf, first, last + 1, false)
-
-  ---@type {kw: string, start:integer}?
-  local last_match
-
-  ---@type {header_lnum: integer, kw: string, total: integer, done: integer, doing: integer, lines: integer, end_lnum: integer}?
-  local current_block
-  local is_qf = M.is_quickfix(buf)
-  local function flush_block()
-    if not current_block or is_qf then
-      return
-    end
-
-    local hl_opts = Config.options.highlight
-    local tasks_opts = Config.options.tasks
-    local virt_chunks = {}
-
-    -- 1. Folding Icon (General for all keywords when context lines exist)
-    local is_folded = (vim.fn.foldclosed(current_block.header_lnum + 2) ~= -1)
-      or (vim.fn.foldclosed(current_block.header_lnum + 1) ~= -1)
-    if hl_opts and hl_opts.folding and hl_opts.folding.enabled and current_block.lines > 0 then
-      local fold_icon = is_folded and hl_opts.folding.closed_icon or hl_opts.folding.open_icon
-      table.insert(virt_chunks, { fold_icon, "TodoFg" .. current_block.kw })
-    end
-
-    -- 2. Task Progress (Specific to TODO when tasks.progress.enabled and total > 0)
-    if
-      current_block.kw == "TODO"
-      and tasks_opts
-      and tasks_opts.enabled
-      and tasks_opts.progress
-      and tasks_opts.progress.enabled
-      and current_block.total > 0
-    then
-      local p_opts = tasks_opts.progress
-      local parts = {}
-      if p_opts.show_count then
-        table.insert(parts, string.format(p_opts.count_format or "%d/%d", current_block.done, current_block.total))
-      end
-      if p_opts.show_percent then
-        local pct = math.floor((current_block.done / current_block.total) * 100)
-        table.insert(parts, string.format(p_opts.percent_format or "(%d%%)", pct))
-      end
-      if #parts > 0 then
-        local prog_text = " " .. (p_opts.icon or "") .. table.concat(parts, " ")
-        table.insert(virt_chunks, { prog_text, "TodoProgressRatio" })
-      end
-    end
-
-    -- 3. Context Lines Counter (Shown when folded/hidden or if show_lines == true)
-    if current_block.lines > 0 and hl_opts and hl_opts.context and hl_opts.context.enabled then
-      local ctx_opts = hl_opts.context
-      local should_show = false
-      if ctx_opts.show_lines == "folded" then
-        should_show = is_folded
-      elseif ctx_opts.show_lines == true then
-        should_show = true
-      end
-
-      if should_show then
-        local lines_text = string.format(ctx_opts.lines_format or " (+%d lines)", current_block.lines)
-        table.insert(virt_chunks, { lines_text, "TodoContextInfo" })
-      end
-    end
-
-    if #virt_chunks > 0 then
-      vim.api.nvim_buf_set_extmark(buf, Config.ns, current_block.header_lnum, 0, {
-        virt_text = virt_chunks,
-        virt_text_pos = "eol",
-        priority = 500,
-        right_gravity = false,
-      })
-    end
-
-    current_block = nil
-  end
-
-  for l, line in ipairs(lines) do
-    local ok, start, finish, kw = pcall(M.match, line)
-    local lnum = first + l - 1
-
-    if ok and start then
-      ---@cast kw string
-      if
-        Config.options.highlight.comments_only
-        and not M.is_quickfix(buf)
-        and not M.is_comment(buf, lnum, start - 1)
-      then
-        kw = nil
-      else
-        last_match = { kw = kw, start = start }
-      end
-    end
-
-    local is_multiline = false
-
-    if not kw and last_match and Config.options.highlight.multiline then
-      local ts_col = math.max(0, math.min(#line - 1, last_match.start - 1))
-      local m_start = line:find(Config.options.highlight.multiline_pattern, last_match.start)
-        or line:find(Config.options.highlight.multiline_pattern, 1)
-      if
-        (M.is_comment(buf, lnum, ts_col) or M.is_comment(buf, lnum, 0))
-        and m_start
-      then
-        kw = last_match.kw
-        start = m_start
-        finish = m_start
-        is_multiline = true
-      else
-        last_match = nil
-      end
-    end
-
-    if kw then
-      kw = Config.keywords[kw] or kw
-    end
-
-    if not is_multiline and kw and not is_qf then
-      flush_block()
-      current_block = {
-        header_lnum = lnum,
-        kw = kw,
-        total = 0,
-        done = 0,
-        doing = 0,
-        lines = 0,
-        end_lnum = lnum,
-      }
-    elseif is_multiline and current_block then
-      current_block.lines = current_block.lines + 1
-      current_block.end_lnum = lnum
-    elseif not is_multiline and not kw and not is_qf then
-      flush_block()
-    end
-
-    local opts = Config.options.keywords[kw]
-
-    if opts then
-      start = start - 1
-      finish = finish - 1
-
-      local hl_fg = "TodoFg" .. kw
-      local hl_bg = "TodoBg" .. kw
-
-      local hl = Config.options.highlight
-
-      if not is_multiline then
-        -- before highlights
-        if hl.before == "fg" then
-          local b_to = math.min(math.max(start, 0), #line)
-          add_highlight(buf, Config.ns, hl_fg, lnum, 0, b_to)
-        elseif hl.before == "bg" then
-          local b_to = math.min(math.max(start, 0), #line)
-          add_highlight(buf, Config.ns, hl_bg, lnum, 0, b_to)
-        end
-
-        -- tag highlights
-        local tag_from = math.min(math.max(start, 0), #line)
-        local tag_to = math.min(math.max(finish, 0), #line)
-        if hl.keyword == "wide" or hl.keyword == "wide_bg" then
-          add_highlight(buf, Config.ns, hl_bg, lnum, math.max(tag_from - 1, 0), math.min(tag_to + 1, #line))
-        elseif hl.keyword == "wide_fg" then
-          add_highlight(buf, Config.ns, hl_fg, lnum, math.max(tag_from - 1, 0), math.min(tag_to + 1, #line))
-        elseif hl.keyword == "bg" then
-          add_highlight(buf, Config.ns, hl_bg, lnum, tag_from, tag_to)
-        elseif hl.keyword == "fg" then
-          add_highlight(buf, Config.ns, hl_fg, lnum, tag_from, tag_to)
-        end
-      end
-
-      -- after highlights
-      if hl.after == "fg" then
-        local a_from = math.min(math.max(finish, 0), #line)
-        add_highlight(buf, Config.ns, hl_fg, lnum, a_from, #line)
-      elseif hl.after == "bg" then
-        local a_from = math.min(math.max(finish, 0), #line)
-        add_highlight(buf, Config.ns, hl_bg, lnum, a_from, #line)
-      end
-      -- Markdown checkbox highlighting & parsing for TODOs
-      local tasks_opts = Config.options.tasks
-      local placed_task_sign = false
-      if tasks_opts and tasks_opts.enabled and kw == "TODO" then
-        local Tasks = require("todo-comments.tasks")
-        local kw_s = not is_multiline and (start + 1) or nil
-        local kw_f = not is_multiline and (finish + 1) or nil
-        local state, cb_s, cb_e = Tasks.find_checkbox(line, kw_s, kw_f)
-
-        if state and cb_s and cb_e then
-          local name = state:sub(1, 1):upper() .. state:sub(2)
-          add_highlight(buf, Config.ns, "TodoCheckbox" .. name, lnum, cb_s - 1, cb_e)
-
-          if current_block then
-            current_block.total = current_block.total + 1
-            if state == "done" then
-              current_block.done = current_block.done + 1
-            elseif state == "doing" then
-              current_block.doing = current_block.doing + 1
-            end
-          end
-
-          if tasks_opts.signs then
-            vim.fn.sign_place(
-              0,
-              "todo-signs",
-              "todo-sign-task-" .. state,
-              buf,
-              { lnum = lnum + 1, priority = Config.options.sign_priority }
-            )
-            placed_task_sign = true
-          end
-        end
-      end
-
-      if not is_multiline and not placed_task_sign then
-        -- signs
-        local show_sign = Config.options.signs
-        if opts.signs ~= nil then
-          show_sign = opts.signs
-        end
-        if show_sign then
-          vim.fn.sign_place(
-            0,
-            "todo-signs",
-            "todo-sign-" .. kw,
-            buf,
-            { lnum = lnum + 1, priority = Config.options.sign_priority }
-          )
-        end
-      end
+  local split = M.get_state(buf).split_blocks
+  if split then
+    for i = first, last do
+      split[i] = nil
     end
   end
-
-  flush_block()
+  for _, current in ipairs(blocks) do
+    for i = current.header_lnum, current.end_lnum do
+      highlight_line(buf, i, current)
+    end
+    if split and current.lines > 0 then
+      current.entries = nil
+      split[current.header_lnum] = current
+    else
+      decorate_block(buf, current)
+    end
+  end
   return first, last
 end
 
@@ -492,7 +278,7 @@ end
 ---@param force? boolean
 function M.attach(win, force)
   win = win or vim.api.nvim_get_current_win()
-  if not vim.api.nvim_win_is_valid(win) then
+  if not M.enabled or not vim.api.nvim_win_is_valid(win) then
     return
   end
   if not force and not M.is_valid_win(win) then
@@ -505,26 +291,14 @@ function M.attach(win, force)
   if not M.bufs[buf] then
     vim.api.nvim_buf_attach(buf, false, {
       on_reload = function()
-        if not M.enabled then
-          return
+        if M.enabled and M.is_valid_buf(buf) then
+          M.invalidate(buf, 0, -1)
         end
-        -- detach from this buffer in case we no longer want it
-        if not M.is_valid_buf(buf) then
-          return
-        end
-
-        M.invalidate(buf, 0, -1)
       end,
       on_lines = function(_event, _buf, _tick, first, _last, last_new)
-        if not M.enabled then
-          return true
+        if M.enabled and M.is_valid_buf(buf) then
+          M.invalidate(buf, first, last_new)
         end
-        -- detach from this buffer in case we no longer want it
-        if not M.is_valid_buf(buf) then
-          return true
-        end
-
-        M.invalidate(buf, first, last_new)
       end,
       on_detach = function()
         M.state[buf] = nil
@@ -550,26 +324,24 @@ function M.attach(win, force)
     M.bufs[buf] = true
   end
 
-  if not M.wins[win] then
-    M.wins[win] = true
-    M.update()
-  end
+  M.update()
 end
 
 function M.stop()
   M.enabled = false
-  pcall(vim.api.nvim_clear_autocmds, { group = "Todo" })
+  vim.api.nvim_set_decoration_provider(Config.ns, {})
+  M.timer:stop()
   pcall(vim.api.nvim_del_augroup_by_name, "Todo")
-  M.wins = {}
 
   ---@diagnostic disable-next-line: missing-parameter
   vim.fn.sign_unplace("todo-signs")
-  for buf, _ in pairs(M.bufs) do
+  for buf in pairs(M.state) do
     if vim.api.nvim_buf_is_valid(buf) then
       pcall(vim.api.nvim_buf_clear_namespace, buf, Config.ns, 0, -1)
     end
   end
-  M.bufs = {}
+  -- Buffer callbacks stay attached until on_detach. Reuse them after enable().
+  M.state = {}
 end
 
 function M.start()
@@ -577,24 +349,34 @@ function M.start()
     M.stop()
   end
   M.enabled = true
+  -- Fold state belongs to a window, so a shared buffer needs window-local text.
+  vim.api.nvim_set_decoration_provider(Config.ns, {
+    on_win = function(_, _, buf)
+      return M.state[buf] ~= nil and M.state[buf].split_blocks ~= nil
+    end,
+    on_line = function(_, win, buf, row)
+      local block = M.state[buf].split_blocks[row]
+      if block then
+        decorate_block(buf, block, win)
+      end
+    end,
+  })
   -- setup autocmds
   local group = vim.api.nvim_create_augroup("Todo", { clear = true })
   vim.api.nvim_create_autocmd({ "BufWinEnter", "WinNew" }, {
     group = group,
-    callback = function(ev)
+    callback = function()
       M.attach()
     end,
   })
-  vim.api.nvim_create_autocmd("WinScrolled", {
+  vim.api.nvim_create_autocmd({ "WinScrolled", "WinClosed", "BufWinLeave" }, {
     group = group,
-    callback = function(ev)
-      M.update()
-    end,
+    callback = M.update,
   })
   vim.api.nvim_create_autocmd("ColorScheme", {
     group = group,
-    callback = function(ev)
-      vim.defer_fn(require("todo-comments.config").colors, 10)
+    callback = function()
+      vim.defer_fn(Config.colors, 10)
     end,
   })
 

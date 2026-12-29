@@ -1,5 +1,7 @@
 local config = require("todo-comments.config")
+local highlight = require("todo-comments.highlight")
 local jump = require("todo-comments.jump")
+local tasks = require("todo-comments.tasks")
 
 local M = {}
 
@@ -10,25 +12,11 @@ function M.reset()
   require("todo-comments").setup()
 end
 
-function M.disable()
-  require("todo-comments.highlight").stop()
-end
-
-function M.enable()
-  require("todo-comments.highlight").start()
-end
-
+M.disable = highlight.stop
+M.enable = highlight.start
 M.jump_prev = jump.prev
 M.jump_next = jump.next
-
---- Cycles task checkbox state on the current line ([ ] -> [/] -> [x] -> [ ])
-function M.toggle()
-  require("todo-comments.tasks").toggle()
-end
-
---- Toggles folding for multiline context comment lines under the current block
-function M.toggle_fold()
-  require("todo-comments.tasks").toggle_fold()
-end
+M.toggle = tasks.toggle
+M.toggle_fold = tasks.toggle_fold
 
 return M
