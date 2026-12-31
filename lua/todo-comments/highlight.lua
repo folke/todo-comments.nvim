@@ -253,11 +253,22 @@ function M.highlight(buf, first, last, _event)
         end
       end
 
+      -- closing issue #411
+      local after_end = #line
+      if M.is_comment(buf, lnum, start) then
+        for col = finish, #line - 1 do
+          if not M.is_comment(buf, lnum, col) then
+            after_end = col
+            break
+          end
+        end
+      end
+
       -- after highlights
       if hl.after == "fg" then
-        add_highlight(buf, Config.ns, hl_fg, lnum, finish, #line)
+        add_highlight(buf, Config.ns, hl_fg, lnum, finish, after_end)
       elseif hl.after == "bg" then
-        add_highlight(buf, Config.ns, hl_bg, lnum, finish, #line)
+        add_highlight(buf, Config.ns, hl_bg, lnum, finish, after_end)
       end
 
       if not is_multiline then
